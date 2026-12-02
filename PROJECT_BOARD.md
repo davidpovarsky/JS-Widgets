@@ -46,3 +46,12 @@ Example:
 ## Archive
 
 Older completed/superseded items that still have historical value.
+
+## SOURCE-04 — realtime result integrity
+
+- [x] Keep successful empty-arrival responses distinct from HTTP, network and decoding failures. Partial results identify unavailable stops; a total outage retains the previous displayed snapshot when one exists.
+- [x] Preserve visible errors after loading finishes and continue the established thirty-second refresh cadence after transient failure.
+- [x] Use reported provider timestamps when available; otherwise label the time as a check rather than a provider observation. Failed refreshes do not advance the last successful label.
+- [x] Add focused offline checks against the actual HTTP, extraction, rendering and refresh functions. No live provider or device acceptance is implied.
+- Discovery: this repository contains the browser widget and stop catalog. Proxy, location-service and map-provider deployments and their authorization policies are external dependencies; the current repair does not change those configurations.
+- [ ] Keep live browser/device acceptance and provider configuration review with their integration and security owners.

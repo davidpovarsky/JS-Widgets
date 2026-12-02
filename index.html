@@ -550,6 +550,7 @@ const MAX_GAS_LOCATION_AGE_MS = 30 * 60 * 1000; // עד כמה "מיקום אח�
   let refreshTimeout = null;
   let currentLocation = null;
   let allStops = [];
+  let hasRealtimeSnapshot = false;
 let lastMapUpdateAt = 0;
 let lastMapCenter = null; let lastTileKey = null;  
   // פונקציות עזר
@@ -745,7 +746,7 @@ let lastMapCenter = null; let lastTileKey = null;  
       }
     }
     
-    return latestTime || new Date();
+    return latestTime;
   }
 
   // מפה סטטית
@@ -910,7 +911,7 @@ function formatEtaChip(etaDate, now) {
   return `${etaClock} (${minutes} דק')`;
 }
   // הצגת נתוני תחנות
-  function renderStops(nearestStops, arrivalsData) {
+  function renderStops(nearestStops, arrivalsData, failedStops = []) {
     if (!nearestStops || nearestStops.length === 0) {
       stopsInner.innerHTML = '<div class="no-arrivals">לא נמצאו תחנות קרובות</div>';
       return;
@@ -922,7 +923,9 @@ function formatEtaChip(etaDate, now) {
       
       const grouped = groupArrivalsByRoute(arrivals, MAX_TIMES_PER_ROUTE);
 
-const arrivalsHtml = grouped.length > 0
+const arrivalsHtml = failedStops[index]
+  ? '<div class="no-arrivals">נתוני זמן אמת אינם זמינים כעת</div>'
+  : grouped.length > 0
   ? grouped.slice(0, MAX_ARRIVALS_PER_STOP).map(group => {
       const chips = group.times.map(t => {
         const label = formatEtaChip(t, now);
@@ -969,6 +972,8 @@ const arrivalsHtml = grouped.length > 0
 
   // טעינת כל הנתונים
   async function loadAllData() {
+    errorMessageEl.textContent = '';
+    errorMessageEl.style.display = 'none';
     setLoading(true, 'טוען נתונים...');
     refreshBtn.querySelector('svg').classList.add('spin');
 
@@ -993,22 +998,44 @@ const arrivalsHtml = grouped.length > 0
         fetchRealtimeData(stop.stopCode)
           .then(data => ({
   arrivals: extractArrivalsFromRealtime(data, stop.stopCode),
-  rawRealtimeData: data
+  rawRealtimeData: data,
+  failed: false
 }))
           .catch(error => {
             console.error(`שגיאה בתחנה ${stop.stopCode}:`, error);
-            return { arrivals: [], rawRealtimeData: null };
+            return { arrivals: [], rawRealtimeData: null, failed: true };
           })
       );
 
 const arrivalsResults = await Promise.all(arrivalsPromises);
 const allArrivals = arrivalsResults.map(r => r.arrivals);
+const failedStops = arrivalsResults.map(r => r.failed);
+const successfulResults = arrivalsResults.filter(r => !r.failed);
 
-const updateTime = new Date();
+if (successfulResults.length === 0) {
+  if (!hasRealtimeSnapshot) renderStops(nearestStops, allArrivals, failedStops);
+  throw new Error(hasRealtimeSnapshot
+    ? 'נתוני זמן אמת אינם זמינים כעת; מוצגים נתונים מהעדכון הקודם'
+    : 'נתוני זמן אמת אינם זמינים כעת');
+}
+
+const updateTime = computeUpdateTime(
+  successfulResults[0]?.rawRealtimeData,
+  successfulResults[1]?.rawRealtimeData
+);
+let updateLabel = updateTime
+  ? `עודכן ${formatTime(updateTime)}`
+  : `נבדק ${getCurrentTimeString()}`;
+if (failedStops.some(Boolean)) {
+  updateLabel += ' • נתונים חלקיים';
+  errorMessageEl.textContent = 'נתוני זמן אמת אינם זמינים לחלק מהתחנות';
+  errorMessageEl.style.display = 'block';
+}
 
             // 6. עדכן תצוגה
-      updateTimeEl.textContent = `עודכן ${formatTime(updateTime)}`;
-      renderStops(nearestStops, allArrivals);
+      updateTimeEl.textContent = updateLabel;
+      renderStops(nearestStops, allArrivals, failedStops);
+      hasRealtimeSnapshot = true;
 
       // מפה: רענון חכם (רק אם צריך)
       const nowTs = Date.now();
@@ -1031,10 +1058,6 @@ const updateTime = new Date();
 
 
 
-      // 7. הגדר רענון אוטומטי
-      if (refreshTimeout) clearTimeout(refreshTimeout);
-      refreshTimeout = setTimeout(() => loadAllData(), DATA_REFRESH_MS);
-
     } catch (error) {
       console.error('שגיאה בטעינת נתונים:', error);
       errorMessageEl.textContent = `שגיאה: ${error.message}`;
@@ -1045,6 +1068,9 @@ const updateTime = new Date();
     } finally {
       setLoading(false);
       refreshBtn.querySelector('svg').classList.remove('spin');
+      // Keep the existing refresh cadence after transient failures as well.
+      if (refreshTimeout) clearTimeout(refreshTimeout);
+      refreshTimeout = setTimeout(() => loadAllData(), DATA_REFRESH_MS);
     }
   }
 async function fetchLastLocationFromGAS() {
@@ -1112,12 +1138,6 @@ async function getUserLocation() {
       if (title) title.textContent = message;
     }
     
-    if (message) {
-      errorMessageEl.textContent = message;
-      errorMessageEl.style.display = 'block';
-    } else {
-      errorMessageEl.style.display = 'none';
-    }
   }
 
   // רענון ידני
